@@ -13,16 +13,22 @@ let scheduler: SyncScheduler | null = null;
 
 async function startServer() {
   // Validate test-only target before any possible database connection.
-  const testConfig = process.env.MONGODB_TEST_MODE === "true"
+  const testConfig = process.env.NODE_ENV === "test" || process.env.MONGODB_TEST_MODE === "true"
     ? loadTestDatabaseConfig(process.env)
     : null;
   // Fail fast with a clear message if required configuration is missing.
-  const env = loadEnv(testConfig ? { ...process.env, MONGODB_URI: testConfig.uri } : process.env);
+  const env = loadEnv(testConfig ? {
+    ...process.env,
+    NODE_ENV: "test",
+    MONGODB_TEST_MODE: "true",
+    MONGODB_URI: testConfig.uri,
+    MONGODB_DB_NAME: testConfig.dbName,
+  } : process.env);
 
   const app = createApp({ frontendUrl: env.FRONTEND_URL, rateLimitMax: env.RATE_LIMIT_MAX });
 
   if (testConfig) await connectTestDB();
-  else await connectDB();
+  else await connectDB(env);
 
   if (env.ENABLE_SYNC_SCHEDULER) {
     scheduler = new SyncScheduler();

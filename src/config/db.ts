@@ -1,29 +1,22 @@
 import mongoose from "mongoose";
 import { loadTestDatabaseConfig } from "./test-db";
+import type { Env } from "./env";
 
 let isConnected = false;
 
-export const connectDB = async (): Promise<void> => {
-  const testMode = process.env.MONGODB_TEST_MODE;
-  if (testMode !== undefined && testMode !== "false" && testMode !== "true") {
-    throw new Error("MONGODB_TEST_MODE must be either true or false");
-  }
-  if (testMode === "true") {
+export const connectDB = async (env: Env): Promise<void> => {
+  if (env.MONGODB_TEST_MODE) {
     throw new Error("Test mode is enabled; use connectTestDB instead of the normal database connector");
   }
   if (isConnected) {
     return;
   }
 
-  const mongoUri = process.env.MONGODB_URI;
-
-  if (!mongoUri) {
-    throw new Error("MONGODB_URI is not configured");
-  }
-
   try {
-    await mongoose.connect(mongoUri, {
-      dbName: "google_sheets_automation",
+    await mongoose.connect(env.MONGODB_URI, {
+      dbName: env.MONGODB_DB_NAME,
+      autoCreate: false,
+      autoIndex: false,
     });
     isConnected = true;
 
@@ -32,14 +25,14 @@ export const connectDB = async (): Promise<void> => {
       console.warn("MongoDB disconnected");
     });
 
-    mongoose.connection.on("error", (err) => {
-      console.error("MongoDB connection error:", err.message);
+    mongoose.connection.on("error", () => {
+      console.error("MongoDB connection error");
     });
 
     console.log("MongoDB connected");
-  } catch (error: unknown) {
-    console.error("MongoDB connection failed:", error);
-    throw error;
+  } catch {
+    console.error("MongoDB connection failed");
+    throw new Error("MongoDB connection failed");
   }
 };
 
