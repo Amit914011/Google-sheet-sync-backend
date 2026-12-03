@@ -1,0 +1,110 @@
+
+# ==============================
+# Logs
+# ==============================
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# ==============================
+# Dependencies
+# ==============================
+node_modules/
+
+# ==============================
+# Build output
+# ==============================
+dist/
+dist-ssr/
+build/
+coverage/
+.nyc_output/
+
+# ==============================
+# Environment variables / Secrets
+# ==============================
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# ==============================
+# Local configuration
+# ==============================
+*.local
+*.local.*
+!.env.example
+
+# ==============================
+# Runtime files
+# ==============================
+pids/
+*.pid
+*.pid.lock
+*.seed
+
+# ==============================
+# Temporary files
+# ==============================
+tmp/
+temp/
+.cache/
+.parcel-cache/
+.turbo/
+
+# ==============================
+# TypeScript
+# ==============================
+*.tsbuildinfo
+
+# ==============================
+# Testing
+# ==============================
+.nyc_output/
+playwright-report/
+test-results/
+
+# ==============================
+# Editor files
+# ==============================
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# ==============================
+# OS files
+# ==============================
+Thumbs.db
+Desktop.ini
+
+# ==============================
+# Local database files
+# ==============================
+*.sqlite
+*.sqlite3
+*.db
+
+# ==============================
+# Private keys and certificates
+# ==============================
+*.pem
+*.key
+*.p12
+*.pfx
+
+# ==============================
+# Uploads and runtime storage
+# ==============================
+# Enable only if these directories contain runtime-generated data
+# storage/
+# uploads/

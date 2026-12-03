@@ -1,0 +1,46 @@
+import dotenv from "dotenv";
+import { loadEnv } from "./config/env";
+import { connectDB, connectTestDB, disconnectDB } from "./config/db";
+import { loadTestDatabaseConfig } from "./config/test-db";
+
+dotenv.config();
+
+import { createApp } from "./app";
+
+let server: ReturnType<ReturnType<typeof createApp>["listen"]> | null = null;
+
+async function startServer() {
+  // Validate test-only target before any possible database connection.
+  const testConfig = process.env.MONGODB_TEST_MODE === "true"
+    ? loadTestDatabaseConfig(process.env)
+    : null;
+  // Fail fast with a clear message if required configuration is missing.
+  const env = loadEnv(testConfig ? { ...process.env, MONGODB_URI: testConfig.uri } : process.env);
+
+  const app = createApp({ frontendUrl: env.FRONTEND_URL, rateLimitMax: env.RATE_LIMIT_MAX });
+
+  if (testConfig) await connectTestDB();
+  else await connectDB();
+
+  server = app.listen(env.PORT, () => {
+    console.log(`Backend running on http://localhost:${env.PORT}`);
+  });
+}
+
+async function gracefulShutdown(signal: string) {
+  console.log(`Received ${signal}, shutting down gracefully...`);
+  if (server) {
+    await new Promise<void>((resolve) => server!.close(() => resolve()));
+    console.log("HTTP server closed");
+  }
+  await disconnectDB();
+  process.exit(0);
+}
+
+startServer().catch((error: unknown) => {
+  console.error("Backend startup failed:", error instanceof Error ? error.message : error);
+  process.exit(1);
+});
+
+process.on("SIGTERM", () => void gracefulShutdown("SIGTERM"));
+process.on("SIGINT", () => void gracefulShutdown("SIGINT"));
