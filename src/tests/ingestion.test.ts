@@ -29,7 +29,7 @@ const validBody = {
 };
 
 before(async () => {
-  server = createApp({ rateLimitMax: 10_000 }).listen(0);
+  server = createApp({ frontendUrl: "http://localhost:5173", rateLimitMax: 10_000 }).listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });

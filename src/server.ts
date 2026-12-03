@@ -25,7 +25,19 @@ async function startServer() {
     MONGODB_DB_NAME: testConfig.dbName,
   } : process.env);
 
-  const app = createApp({ frontendUrl: env.FRONTEND_URL, rateLimitMax: env.RATE_LIMIT_MAX });
+  const app = createApp({
+    frontendUrl: env.FRONTEND_URL,
+    rateLimitMax: env.RATE_LIMIT_MAX,
+    jwt: env.JWT_SECRET ? {
+      secret: env.JWT_SECRET,
+      issuer: env.JWT_ISSUER,
+      audience: env.JWT_AUDIENCE,
+      accessTtlSeconds: env.JWT_ACCESS_TTL_SECONDS,
+    } : undefined,
+    trustProxy: env.TRUST_PROXY,
+    authCookieSameSite: env.AUTH_COOKIE_SAME_SITE,
+    authCookieDomain: env.AUTH_COOKIE_DOMAIN,
+  });
 
   if (testConfig) await connectTestDB();
   else await connectDB(env);
@@ -36,7 +48,7 @@ async function startServer() {
   }
 
   server = app.listen(env.PORT, () => {
-    console.log(`Backend running on http://localhost:${env.PORT}`);
+    console.log(`Backend listening on port ${env.PORT}`);
   });
 }
 

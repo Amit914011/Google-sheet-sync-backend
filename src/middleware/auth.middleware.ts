@@ -2,6 +2,8 @@ import type { NextFunction, Request, Response } from "express";
 import { AuthSession } from "../models/AuthSession";
 import { AuthUser } from "../models/AuthUser";
 import { hashSecret } from "../services/auth.service";
+import { timingSafeEqual } from "node:crypto";
+import type { JwtService } from "../services/jwt.service";
 
 export const readCookie = (req: Request, name: string): string | undefined => {
   const cookies = req.headers.cookie?.split(";") ?? [];
@@ -39,18 +41,47 @@ export const requireAdmin = async (req: Request, res: Response, next: NextFuncti
   }
 };
 
+export const createRequireAdmin = (jwt: JwtService | null) => async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+  try {
+    const access = readCookie(req, "gsa_access");
+    if (access && jwt) {
+      const claims = await jwt.verifyAccessToken(access);
+      if (claims) {
+        const session = await AuthSession.findOne({ _id: claims.sessionId, userId: claims.userId, expiresAt: { $gt: new Date() } }).select("+csrfHash").lean();
+        const user = session ? await AuthUser.findById(claims.userId).select("username email role active").lean() : null;
+        if (session && user && user.active === true && user.role === "admin") {
+          res.locals.authUser = { id: String(user._id), username: user.username, email: user.email, role: user.role };
+          res.locals.authSessionId = String(session._id);
+          res.locals.authCsrfHash = session.csrfHash;
+          next();
+          return;
+        }
+      }
+    }
+    await requireAdmin(req, res, next);
+  } catch (error) {
+    next(error);
+  }
+};
+
+const safeEqual = (left: string, right: string): boolean => {
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  return a.length === b.length && timingSafeEqual(a, b);
+};
+
 export const requireCsrf = (frontendUrl: string) => async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   const origin = req.get("origin");
   const expectedOrigin = new URL(frontendUrl).origin;
   const cookieToken = readCookie(req, "gsa_csrf");
   const headerToken = req.get("x-csrf-token");
-  if (origin !== expectedOrigin || !cookieToken || !headerToken || cookieToken !== headerToken) {
+  if (origin !== expectedOrigin || !cookieToken || !headerToken || !safeEqual(cookieToken, headerToken)) {
     res.status(403).json({ code: "CSRF_REJECTED", message: "Request origin or CSRF token is invalid", data: {} });
     return;
   }
   if (res.locals.authUser) {
     const expectedHash = res.locals.authCsrfHash as string | undefined;
-    if (!expectedHash || hashSecret(headerToken) !== expectedHash) {
+    if (!expectedHash || !safeEqual(hashSecret(headerToken), expectedHash)) {
       res.status(403).json({ code: "CSRF_REJECTED", message: "Request origin or CSRF token is invalid", data: {} });
       return;
     }

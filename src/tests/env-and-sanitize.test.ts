@@ -32,6 +32,7 @@ describe("loadEnv", () => {
       MONGODB_URI: "mongodb://127.0.0.1:27017/google_sheets_automation_test",
       MONGODB_DB_NAME: "google_sheets_automation_test",
       FRONTEND_URL: "https://crm-onms.onrender.com",
+      PRODUCTION_FRONTEND_URL: "https://crm-onms.onrender.com",
       MONGODB_EXPECTED_HOST: "127.0.0.1",
     }), /Production/);
   });
@@ -42,7 +43,19 @@ describe("loadEnv", () => {
       MONGODB_URI: "mongodb+srv://cluster.example/google_sheets_automation",
       MONGODB_DB_NAME: "google_sheets_automation",
       FRONTEND_URL: "https://crm-onms.onrender.com",
+      PRODUCTION_FRONTEND_URL: "https://crm-onms.onrender.com",
     }), /MONGODB_EXPECTED_HOST/);
+  });
+
+  it("requires a production JWT secret and trusted proxy setting", () => {
+    assert.throws(() => loadEnv({
+      NODE_ENV: "production",
+      MONGODB_URI: "mongodb+srv://cluster.example/google_sheets_automation",
+      MONGODB_DB_NAME: "google_sheets_automation",
+      FRONTEND_URL: "https://crm-onms.onrender.com",
+      PRODUCTION_FRONTEND_URL: "https://crm-onms.onrender.com",
+      MONGODB_EXPECTED_HOST: "cluster.example",
+    }), /JWT_SECRET|TRUST_PROXY/);
   });
 
   it("rejects a non-local development database host", () => {

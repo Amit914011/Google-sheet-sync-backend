@@ -17,7 +17,12 @@ let baseUrl: string;
 let issuedSession: Record<string, unknown> | null | undefined;
 
 before(async () => {
-  server = createApp({ frontendUrl: "http://localhost:5173", rateLimitMax: 1000 }).listen(0);
+  server = createApp({
+    frontendUrl: "http://localhost:5173",
+    rateLimitMax: 1000,
+    trustProxy: true,
+    jwt: { secret: "local-test-jwt-secret-012345678901234567890123", issuer: "test-issuer", audience: "test-audience", accessTtlSeconds: 300 },
+  }).listen(0);
   await new Promise<void>((resolve) => server.once("listening", resolve));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -75,8 +80,11 @@ describe("dashboard session authorization", () => {
 
     const loginCookies = loginResponse.headers.getSetCookie();
     const sessionCookie = loginCookies.find((value) => value.startsWith("gsa_session="));
+    const accessCookie = loginCookies.find((value) => value.startsWith("gsa_access="));
     const csrfCookie = loginCookies.find((value) => value.startsWith("gsa_csrf="));
     assert.ok(sessionCookie);
+    assert.ok(accessCookie);
+    assert.equal(/HttpOnly/i.test(accessCookie), true);
     assert.ok(csrfCookie);
     assert.equal(/HttpOnly/i.test(sessionCookie), true);
     assert.equal(/SameSite=Lax/i.test(sessionCookie), true);
@@ -122,6 +130,24 @@ describe("dashboard session authorization", () => {
     const dashboard = await fetch(`${baseUrl}/api/v1/dashboard/summary`);
     assert.equal(integration.status, 401);
     assert.equal(dashboard.status, 401);
+  });
+
+  it("creates pending accounts without allowing role or approval mass assignment", async () => {
+    mock.method(AuthUser, "findOne", () => ({ select: () => ({ lean: () => Promise.resolve(null) }) }) as never);
+    mock.method(AuthUser, "create", (value: Record<string, unknown>) => Promise.resolve({
+      username: value.username,
+      email: value.email,
+      role: value.role,
+    }) as never);
+    const response = await fetch(`${baseUrl}/api/v1/auth/register`, {
+      method: "POST",
+      headers: { ...withSession({ Origin: "http://localhost:5173", "X-CSRF-Token": csrfToken }), "Content-Type": "application/json" },
+      body: JSON.stringify({ username: "new-admin", email: "new-admin@example.test", password: "StrongPassword1", role: "user", active: false }),
+    });
+    assert.equal(response.status, 201);
+    const body = await response.json() as { data: { user: { role: string; active: boolean } } };
+    assert.equal(body.data.user.role, "pending");
+    assert.equal(body.data.user.active, false);
   });
 
   it("accepts an active admin session", async () => {
@@ -174,6 +200,19 @@ describe("dashboard session authorization", () => {
     });
     assert.equal(response.status, 403);
     assert.equal((await response.json() as { code: string }).code, "CSRF_REJECTED");
+  });
+
+  it("rejects missing and mismatched CSRF cookie/header pairs", async () => {
+    const cases: Array<Record<string, string>> = [
+      { Cookie: `gsa_session=${encodeURIComponent(rawSession)}`, Origin: "http://localhost:5173", "X-CSRF-Token": csrfToken },
+      { Cookie: `gsa_session=${encodeURIComponent(rawSession)}; gsa_csrf=${encodeURIComponent(csrfToken)}`, Origin: "http://localhost:5173" },
+      { Cookie: `gsa_session=${encodeURIComponent(rawSession)}; gsa_csrf=other-token`, Origin: "http://localhost:5173", "X-CSRF-Token": csrfToken },
+    ];
+    for (const headers of cases) {
+      const response = await fetch(`${baseUrl}/api/v1/auth/logout`, { method: "POST", headers, body: "{}" });
+      assert.equal(response.status, 403);
+      assert.equal((await response.json() as { code: string }).code, "CSRF_REJECTED");
+    }
   });
 
   it("keeps ingestion independent from dashboard cookies", async () => {
