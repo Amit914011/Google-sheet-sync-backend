@@ -21,11 +21,45 @@ export type LeadField = z.infer<typeof LeadFieldSchema>;
 
 // A single column -> lead field mapping.
 export const FieldMappingSchema = z.object({
-  sheetColumn: z.string().min(1, "Sheet column name is required"),
+  sheetColumn: z.string().trim().min(1, "Sheet column name is required").max(200, "Sheet column name is too long"),
   leadField: LeadFieldSchema,
 });
 
 export type FieldMapping = z.infer<typeof FieldMappingSchema>;
+
+const FieldMappingsSchema = z
+  .array(FieldMappingSchema)
+  .min(1, "At least one field mapping is required")
+  .max(50, "Too many field mappings")
+  .superRefine((mappings, context) => {
+    const sourceColumns = new Map<string, number>();
+    const destinationFields = new Map<string, number>();
+
+    mappings.forEach((mapping, index) => {
+      const sourceColumn = mapping.sheetColumn.toLowerCase();
+      const previousSourceIndex = sourceColumns.get(sourceColumn);
+      if (previousSourceIndex !== undefined) {
+        context.addIssue({
+          code: "custom",
+          path: [index, "sheetColumn"],
+          message: `Sheet column duplicates mapping at index ${previousSourceIndex}`,
+        });
+      } else {
+        sourceColumns.set(sourceColumn, index);
+      }
+
+      const previousDestinationIndex = destinationFields.get(mapping.leadField);
+      if (previousDestinationIndex !== undefined) {
+        context.addIssue({
+          code: "custom",
+          path: [index, "leadField"],
+          message: `Lead field duplicates mapping at index ${previousDestinationIndex}`,
+        });
+      } else {
+        destinationFields.set(mapping.leadField, index);
+      }
+    });
+  });
 
 // Assignment configuration (metadata only until a real CRM destination exists).
 export const AssignmentConfigSchema = z
@@ -58,6 +92,12 @@ export const SyncPolicyConfigSchema = z.object({
     .default(5),
 });
 
+const OptionalGoogleConfigSchema = {
+  spreadsheetId: z.string().trim().min(1).max(200).optional(),
+  dataRange: z.string().trim().min(1).max(200).optional(),
+  googleCredentialRef: z.string().trim().min(1).max(200).optional(),
+};
+
 export type SyncPolicyConfig = z.infer<typeof SyncPolicyConfigSchema>;
 
 // Create integration request body.
@@ -66,11 +106,9 @@ export const CreateIntegrationSchema = z.object({
   description: z.string().max(1000, "Description too long").optional().default(""),
   leadSource: LeadSourceSchema,
   sheetName: z.string().min(1, "Sheet/tab name is required").max(200),
+  ...OptionalGoogleConfigSchema,
   headerRow: z.number().int().min(1, "Header row must be at least 1").default(1),
-  fieldMappings: z
-    .array(FieldMappingSchema)
-    .min(1, "At least one field mapping is required")
-    .max(50, "Too many field mappings"),
+  fieldMappings: FieldMappingsSchema,
   assignment: AssignmentConfigSchema,
   syncPolicy: SyncPolicyConfigSchema,
 });
@@ -82,8 +120,9 @@ export const UpdateIntegrationSchema = z.object({
   name: z.string().min(1).max(200).optional(),
   description: z.string().max(1000).optional(),
   sheetName: z.string().min(1).max(200).optional(),
+  ...OptionalGoogleConfigSchema,
   headerRow: z.number().int().min(1).optional(),
-  fieldMappings: z.array(FieldMappingSchema).min(1).max(50).optional(),
+  fieldMappings: FieldMappingsSchema.optional(),
   assignment: AssignmentConfigSchema.optional(),
   syncPolicy: SyncPolicyConfigSchema.optional(),
   status: z.enum(["draft", "active", "paused", "archived"]).optional(),

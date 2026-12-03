@@ -9,6 +9,8 @@ export interface SyncRunDocument extends Document {
   finishedAt?: Date;
   rowsRead: number;
   rowsImported: number;
+  rowsCreated: number;
+  rowsUpdated: number;
   rowsSkipped: number;
   duplicateCount: number;
   errorCount: number;
@@ -30,6 +32,8 @@ const SyncRunSchema = new Schema<SyncRunDocument>(
     finishedAt: { type: Date },
     rowsRead: { type: Number, required: true, default: 0, min: 0 },
     rowsImported: { type: Number, required: true, default: 0, min: 0 },
+    rowsCreated: { type: Number, required: true, default: 0, min: 0 },
+    rowsUpdated: { type: Number, required: true, default: 0, min: 0 },
     rowsSkipped: { type: Number, required: true, default: 0, min: 0 },
     duplicateCount: { type: Number, required: true, default: 0, min: 0 },
     errorCount: { type: Number, required: true, default: 0, min: 0 },

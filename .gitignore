@@ -101,6 +101,7 @@ Desktop.ini
 *.key
 *.p12
 *.pfx
+google-service-account*.json
 
 # ==============================
 # Uploads and runtime storage

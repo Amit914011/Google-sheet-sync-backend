@@ -6,8 +6,10 @@ import { loadTestDatabaseConfig } from "./config/test-db";
 dotenv.config();
 
 import { createApp } from "./app";
+import { SyncScheduler } from "./services/sync.scheduler";
 
 let server: ReturnType<ReturnType<typeof createApp>["listen"]> | null = null;
+let scheduler: SyncScheduler | null = null;
 
 async function startServer() {
   // Validate test-only target before any possible database connection.
@@ -22,6 +24,11 @@ async function startServer() {
   if (testConfig) await connectTestDB();
   else await connectDB();
 
+  if (env.ENABLE_SYNC_SCHEDULER) {
+    scheduler = new SyncScheduler();
+    scheduler.start();
+  }
+
   server = app.listen(env.PORT, () => {
     console.log(`Backend running on http://localhost:${env.PORT}`);
   });
@@ -33,6 +40,7 @@ async function gracefulShutdown(signal: string) {
     await new Promise<void>((resolve) => server!.close(() => resolve()));
     console.log("HTTP server closed");
   }
+  scheduler?.stop();
   await disconnectDB();
   process.exit(0);
 }

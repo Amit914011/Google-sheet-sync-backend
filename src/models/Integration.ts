@@ -34,6 +34,9 @@ export interface IntegrationDocument extends Document {
   status: IntegrationStatus;
   leadSource: LeadSource;
   sheetName: string;
+  spreadsheetId?: string;
+  dataRange?: string;
+  googleCredentialRef?: string;
   headerRow: number;
   fieldMappings: FieldMapping[];
   assignment: AssignmentConfig;
@@ -42,6 +45,7 @@ export interface IntegrationDocument extends Document {
   metadata?: { idempotencyKey?: string };
   cursor: CursorMetadata;
   lastSyncAt?: Date;
+  lastSyncAttemptAt?: Date;
   lastSyncStatus?: "success" | "partial" | "failed" | "skipped";
   createdAt: Date;
   updatedAt: Date;
@@ -96,6 +100,9 @@ const IntegrationSchema = new Schema<IntegrationDocument>(
     },
     leadSource: { type: String, enum: ["website", "google_sheets"], required: true },
     sheetName: { type: String, required: true, trim: true, maxlength: 200 },
+    spreadsheetId: { type: String, trim: true, maxlength: 200 },
+    dataRange: { type: String, trim: true, maxlength: 200 },
+    googleCredentialRef: { type: String, trim: true, maxlength: 200 },
     headerRow: { type: Number, required: true, default: 1, min: 1 },
     fieldMappings: { type: [FieldMappingSchema], required: true, default: [] },
     assignment: { type: AssignmentConfigSchema, required: true },
@@ -106,6 +113,7 @@ const IntegrationSchema = new Schema<IntegrationDocument>(
     },
     cursor: { type: CursorMetadataSchema, default: {} },
     lastSyncAt: { type: Date },
+    lastSyncAttemptAt: { type: Date },
     lastSyncStatus: { type: String, enum: ["success", "partial", "failed", "skipped"] },
     archivedAt: { type: Date },
   },

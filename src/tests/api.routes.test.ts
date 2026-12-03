@@ -1,4 +1,4 @@
-import { describe, it, before, after, afterEach, mock } from "node:test";
+import { describe, it, before, after, afterEach, beforeEach, mock } from "node:test";
 import assert from "node:assert";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
@@ -6,6 +6,10 @@ import { createApp } from "../app";
 import { Integration } from "../models/Integration";
 import { SyncRun } from "../models/SyncRun";
 import { AuditEvent } from "../models/AuditEvent";
+import { AuthSession } from "../models/AuthSession";
+import { AuthUser } from "../models/AuthUser";
+import { hashSecret } from "../services/auth.service";
+import { syncService } from "../services/sync.service";
 
 /**
  * HTTP-level regression tests. Mongoose models are stubbed, so no database
@@ -23,13 +27,22 @@ const chain = (result: unknown) => {
 
 let server: Server;
 let baseUrl: string;
+const rawSession = "local-test-session-value";
+const csrfToken = "local-test-csrf-value";
+const session = { _id: "session-id", userId: "user-id", csrfHash: hashSecret(csrfToken) };
+const admin = { _id: "user-id", username: "local-admin", email: "admin@example.test", role: "admin", active: true };
 
 before(async () => {
-  const app = createApp({ rateLimitMax: 10_000 });
+  const app = createApp({ frontendUrl: "http://localhost:5173", rateLimitMax: 10_000 });
   await new Promise<void>((resolve) => {
     server = app.listen(0, () => resolve());
   });
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+beforeEach(() => {
+  mock.method(AuthSession, "findOne", () => ({ select: () => ({ lean: () => Promise.resolve(session) }) }) as never);
+  mock.method(AuthUser, "findById", () => ({ select: () => ({ lean: () => Promise.resolve(admin) }) }) as never);
 });
 
 after(async () => {
@@ -38,6 +51,17 @@ after(async () => {
 
 afterEach(() => {
   mock.restoreAll();
+});
+
+const withSession = (headers: Record<string, string> = {}) => ({
+  Cookie: `gsa_session=${encodeURIComponent(rawSession)}; gsa_csrf=${encodeURIComponent(csrfToken)}`,
+  ...headers,
+});
+
+const withStateChange = (headers: Record<string, string> = {}) => withSession({
+  Origin: "http://localhost:5173",
+  "X-CSRF-Token": csrfToken,
+  ...headers,
 });
 
 const leanIntegration = {
@@ -59,7 +83,7 @@ describe("GET /api/v1/integrations (regression: HTTP 500)", () => {
     mock.method(Integration, "find", () => chain([leanIntegration]));
     mock.method(Integration, "countDocuments", () => Promise.resolve(1));
 
-    const res = await fetch(`${baseUrl}/api/v1/integrations?page=1&limit=20`);
+    const res = await fetch(`${baseUrl}/api/v1/integrations?page=1&limit=20`, { headers: withSession() });
     const body = (await res.json()) as {
       code: string;
       data: { items: Array<Record<string, unknown>>; total: number; limit: number };
@@ -78,12 +102,12 @@ describe("GET /api/v1/integrations (regression: HTTP 500)", () => {
     mock.method(Integration, "find", () => chain([]));
     mock.method(Integration, "countDocuments", () => Promise.resolve(0));
 
-    const res = await fetch(`${baseUrl}/api/v1/integrations`);
+    const res = await fetch(`${baseUrl}/api/v1/integrations`, { headers: withSession() });
     assert.strictEqual(res.status, 200);
   });
 
   it("rejects an invalid query with 400 instead of 500", async () => {
-    const res = await fetch(`${baseUrl}/api/v1/integrations?limit=1000`);
+    const res = await fetch(`${baseUrl}/api/v1/integrations?limit=1000`, { headers: withSession() });
     const body = (await res.json()) as { code: string };
     assert.strictEqual(res.status, 400);
     assert.strictEqual(body.code, "VALIDATION_ERROR");
@@ -93,7 +117,7 @@ describe("GET /api/v1/integrations (regression: HTTP 500)", () => {
 describe("GET /api/v1/integrations/:id", () => {
   it("returns the integration without tokenHash", async () => {
     mock.method(Integration, "findOne", () => chain(leanIntegration));
-    const res = await fetch(`${baseUrl}/api/v1/integrations/int_abc`);
+    const res = await fetch(`${baseUrl}/api/v1/integrations/int_abc`, { headers: withSession() });
     const body = (await res.json()) as { data: { integration: Record<string, unknown> } };
     assert.strictEqual(res.status, 200);
     assert.strictEqual(body.data.integration.integrationId, "int_abc");
@@ -102,7 +126,7 @@ describe("GET /api/v1/integrations/:id", () => {
 
   it("returns 404 when missing", async () => {
     mock.method(Integration, "findOne", () => chain(null));
-    const res = await fetch(`${baseUrl}/api/v1/integrations/int_missing`);
+    const res = await fetch(`${baseUrl}/api/v1/integrations/int_missing`, { headers: withSession() });
     assert.strictEqual(res.status, 404);
   });
 });
@@ -118,7 +142,7 @@ describe("GET /api/v1/dashboard/summary (regression: HTTP 404)", () => {
     mock.method(SyncRun, "countDocuments", () => Promise.resolve(3));
     mock.method(Integration, "findOne", () => chain({ lastSyncAt }));
 
-    const res = await fetch(`${baseUrl}/api/v1/dashboard/summary`);
+    const res = await fetch(`${baseUrl}/api/v1/dashboard/summary`, { headers: withSession() });
     const body = (await res.json()) as {
       code: string;
       data: Record<string, unknown>;
@@ -140,7 +164,7 @@ describe("GET /api/v1/dashboard/summary (regression: HTTP 404)", () => {
     mock.method(SyncRun, "countDocuments", () => Promise.resolve(0));
     mock.method(Integration, "findOne", () => chain(null));
 
-    const res = await fetch(`${baseUrl}/api/v1/dashboard/summary`);
+    const res = await fetch(`${baseUrl}/api/v1/dashboard/summary`, { headers: withSession() });
     const body = (await res.json()) as { data: { lastSyncAt: unknown } };
     assert.strictEqual(res.status, 200);
     assert.strictEqual(body.data.lastSyncAt, null);
@@ -161,7 +185,7 @@ describe("POST /api/v1/integrations", () => {
   it("rejects an invalid body with 400", async () => {
     const res = await fetch(`${baseUrl}/api/v1/integrations`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: withStateChange({ "Content-Type": "application/json" }),
       body: JSON.stringify({ ...validBody, fieldMappings: [] }),
     });
     assert.strictEqual(res.status, 400);
@@ -171,11 +195,15 @@ describe("POST /api/v1/integrations", () => {
     mock.method(Integration, "create", (data: Record<string, unknown>) =>
       Promise.resolve({ toObject: () => ({ ...data, _id: "1" }) }),
     );
-    mock.method(AuditEvent, "create", () => Promise.resolve({}));
+    const auditWrites: unknown[] = [];
+    mock.method(AuditEvent, "create", (data: unknown) => {
+      auditWrites.push(data);
+      return Promise.resolve({});
+    });
 
     const res = await fetch(`${baseUrl}/api/v1/integrations`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: withStateChange({ "Content-Type": "application/json" }),
       body: JSON.stringify(validBody),
     });
     const body = (await res.json()) as {
@@ -186,12 +214,34 @@ describe("POST /api/v1/integrations", () => {
     assert.strictEqual(typeof body.data.token, "string");
     assert.strictEqual(body.data.token.length, 64);
     assert.ok(!("tokenHash" in body.data.integration));
+    assert.strictEqual((auditWrites[0] as { actorId: string }).actorId, "user-id");
+  });
+
+  it("returns a successful mutation with an explicit warning when audit recording fails", async () => {
+    mock.method(Integration, "create", (data: Record<string, unknown>) =>
+      Promise.resolve({ toObject: () => ({ ...data, _id: "1" }) }),
+    );
+    mock.method(AuditEvent, "create", () => Promise.reject(new Error("audit store unavailable")));
+    mock.method(console, "error", () => undefined);
+
+    const res = await fetch(`${baseUrl}/api/v1/integrations`, {
+      method: "POST",
+      headers: withStateChange({ "Content-Type": "application/json" }),
+      body: JSON.stringify(validBody),
+    });
+    const body = (await res.json()) as { data: { auditWarning?: string } };
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(
+      body.data.auditWarning,
+      "Operation completed, but its audit event could not be recorded",
+    );
   });
 
   it("returns 400 JSON (not 500) for malformed JSON bodies", async () => {
     const res = await fetch(`${baseUrl}/api/v1/integrations`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: withStateChange({ "Content-Type": "application/json" }),
       body: "{ not json",
     });
     const body = (await res.json()) as { code: string };
@@ -200,21 +250,63 @@ describe("POST /api/v1/integrations", () => {
   });
 });
 
+describe("integration sync endpoints", () => {
+  it("runs connection diagnostics without importing records and returns sanitized readiness", async () => {
+    mock.method(Integration, "findOne", () => chain({ ...leanIntegration, spreadsheetId: "sheet-id" }));
+    const auditWrites: unknown[] = [];
+    mock.method(AuditEvent, "create", (data: unknown) => { auditWrites.push(data); return Promise.resolve({}); });
+    mock.method(syncService, "syncIntegration", () => { throw new Error("connection test must not start a sync"); });
+
+    const response = await fetch(`${baseUrl}/api/v1/integrations/int_abc/test-connection`, {
+      method: "POST",
+      headers: withStateChange({ "Content-Type": "application/json" }),
+    });
+    const body = await response.json() as { data: { status: string; canSync: boolean; blockers: string[] } };
+
+    assert.equal(response.status, 200);
+    assert.equal(body.data.status, "not_configured");
+    assert.equal(body.data.canSync, false);
+    assert.match(body.data.blockers.join(" "), /credentials/);
+    assert.equal((auditWrites[0] as { eventType: string }).eventType, "connection.tested");
+  });
+
+  it("allows an authenticated admin to trigger a manual sync", async () => {
+    mock.method(syncService, "syncIntegration", async () => ({
+      integrationId: "int_1", status: "success", rowsRead: 1, rowsImported: 1, rowsCreated: 1, rowsUpdated: 0,
+      rowsSkipped: 0, duplicateCount: 0, errorCount: 0, startedAt: new Date(), finishedAt: new Date(),
+    }) as never);
+    const response = await fetch(`${baseUrl}/api/v1/integrations/int_1/sync`, { method: "POST", headers: withStateChange({ "Content-Type": "application/json" }) });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json() as { data: { sync: { status: string } } }).data.sync.status, "success");
+  });
+
+  it("keeps manual sync protected by the dashboard session and CSRF middleware", async () => {
+    const response = await fetch(`${baseUrl}/api/v1/integrations/int_1/sync`, { method: "POST", headers: { "Content-Type": "application/json" } });
+    assert.equal(response.status, 401);
+  });
+});
+
 describe("PATCH /api/v1/integrations/:id", () => {
   it("refuses to update an archived integration", async () => {
     mock.method(Integration, "findOne", () => Promise.resolve({ status: "archived" }));
+    let auditCalls = 0;
+    mock.method(AuditEvent, "create", () => {
+      auditCalls += 1;
+      return Promise.resolve({});
+    });
     const res = await fetch(`${baseUrl}/api/v1/integrations/int_abc`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: withStateChange({ "Content-Type": "application/json" }),
       body: JSON.stringify({ name: "renamed" }),
     });
     assert.strictEqual(res.status, 400);
+    assert.strictEqual(auditCalls, 0);
   });
 });
 
 describe("error handling", () => {
   it("returns JSON 404 for unknown routes", async () => {
-    const res = await fetch(`${baseUrl}/api/v1/does-not-exist`);
+    const res = await fetch(`${baseUrl}/api/v1/does-not-exist`, { headers: withSession() });
     const body = (await res.json()) as { code: string };
     assert.strictEqual(res.status, 404);
     assert.strictEqual(body.code, "NOT_FOUND");
@@ -226,7 +318,7 @@ describe("error handling", () => {
     });
     mock.method(console, "error", () => undefined);
 
-    const res = await fetch(`${baseUrl}/api/v1/integrations`);
+    const res = await fetch(`${baseUrl}/api/v1/integrations`, { headers: withSession() });
     const text = await res.text();
     assert.strictEqual(res.status, 500);
     assert.ok(!text.includes("internal-db-host"));

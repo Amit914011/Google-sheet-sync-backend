@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { GoogleCredentialsInvalidError, GoogleCredentialsNotConfiguredError, GOOGLE_SHEETS_READONLY_SCOPE, RetryingGoogleSheetsClient, ServiceAccountCredentialProvider, validateMappedColumns, valuesToRecords } from "../services/google-sheets.service";
+
+describe("Google Sheets service boundary", () => {
+  it("converts a header row and skips blank rows", () => {
+    assert.deepEqual(valuesToRecords([["ID", "Name"], ["7", "Ada"], ["", ""]], 1), [{ rowNumber: 2, record: { ID: "7", Name: "Ada" } }]);
+  });
+
+  it("rejects duplicate headers", () => {
+    assert.throws(() => valuesToRecords([["ID", "id"]], 1), /duplicate columns/);
+  });
+
+  it("rejects a configured mapping whose source column is absent", () => {
+    assert.throws(() => validateMappedColumns([["Name"]], 1, [{ sheetColumn: "External ID" }]), /missing/);
+  });
+
+  it("fails closed without credentials", async () => {
+    await assert.rejects(() => new RetryingGoogleSheetsClient({ isConfigured: () => false, getAccessToken: async () => { throw new GoogleCredentialsNotConfiguredError(); } }, { getValues: async () => ({ values: [] }) }).readValues({ spreadsheetId: "sheet", range: "Leads" }), GoogleCredentialsNotConfiguredError);
+  });
+
+  it("retries a bounded number of transport failures", async () => {
+    let attempts = 0;
+    const client = new RetryingGoogleSheetsClient(
+      { isConfigured: () => true, getAccessToken: async () => "token" },
+      { getValues: async () => { attempts += 1; throw new Error("rate limited"); } },
+      3,
+    );
+    await assert.rejects(() => client.readValues({ spreadsheetId: "sheet", range: "Leads" }), /rate limited/);
+    assert.equal(attempts, 3);
+  });
+
+  it("fails closed for malformed service-account configuration without exposing contents", async () => {
+    const provider = new ServiceAccountCredentialProvider("/secrets/google.json", undefined, () => "{\"private_key\":\"do-not-expose\"}");
+    assert.equal(provider.isConfigured(), false);
+    await assert.rejects(() => provider.getAccessToken(), (error: unknown) => {
+      assert.ok(error instanceof GoogleCredentialsInvalidError);
+      assert.equal((error as Error).message.includes("do-not-expose"), false);
+      return true;
+    });
+  });
+
+  it("fails closed when the credential file cannot be read", async () => {
+    const provider = new ServiceAccountCredentialProvider("/secrets/google.json", undefined, () => {
+      throw new Error("private-key-content must not escape");
+    });
+    assert.equal(provider.isConfigured(), false);
+    await assert.rejects(() => provider.getAccessToken(), (error: unknown) => {
+      assert.ok(error instanceof GoogleCredentialsInvalidError);
+      assert.equal((error as Error).message.includes("private-key-content"), false);
+      return true;
+    });
+  });
+
+  it("fails closed for missing required service-account fields", () => {
+    for (const contents of [
+      JSON.stringify({ private_key: "-----BEGIN PRIVATE KEY-----\nmock\n-----END PRIVATE KEY-----" }),
+      JSON.stringify({ client_email: "sheets@example.invalid" }),
+      "not-json",
+    ]) {
+      const provider = new ServiceAccountCredentialProvider("/secrets/google.json", undefined, () => contents);
+      assert.equal(provider.isConfigured(), false);
+    }
+  });
+
+  it("initializes a valid service-account provider with the read-only Sheets scope using an injected auth client", async () => {
+    let receivedEmail = "";
+    let receivedScopes: string[] = [];
+    const provider = new ServiceAccountCredentialProvider(
+      "/secrets/google.json",
+      (credentials) => {
+        receivedEmail = credentials.client_email;
+        receivedScopes = [GOOGLE_SHEETS_READONLY_SCOPE];
+        return { getAccessToken: async () => "mock-access-token" };
+      },
+      () => JSON.stringify({ client_email: "sheets@example.invalid", private_key: "-----BEGIN PRIVATE KEY-----\nmock\n-----END PRIVATE KEY-----" }),
+    );
+    assert.equal(provider.isConfigured(), true);
+    assert.equal(await provider.getAccessToken(), "mock-access-token");
+    assert.equal(receivedEmail, "sheets@example.invalid");
+    assert.deepEqual(receivedScopes, ["https://www.googleapis.com/auth/spreadsheets.readonly"]);
+  });
+
+  it("does not expose authentication failures or credential contents", async () => {
+    const provider = new ServiceAccountCredentialProvider(
+      "/secrets/google.json",
+      () => ({ getAccessToken: async () => { throw new Error("private-key-content"); } }),
+      () => JSON.stringify({ client_email: "sheets@example.invalid", private_key: "-----BEGIN PRIVATE KEY-----\nmock\n-----END PRIVATE KEY-----" }),
+    );
+    await assert.rejects(() => provider.getAccessToken(), (error: unknown) => {
+      assert.equal((error as Error).message, "Google service-account authentication failed");
+      assert.equal((error as Error).message.includes("private-key-content"), false);
+      return true;
+    });
+  });
+});

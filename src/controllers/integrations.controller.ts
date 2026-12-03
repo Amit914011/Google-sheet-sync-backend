@@ -46,14 +46,31 @@ const recordAudit = async ({
   integrationId?: string;
   actorId?: string;
   metadata?: Record<string, unknown>;
-}) => {
-  await AuditEvent.create({
-    eventType,
-    integrationId,
-    actorId,
-    metadata,
-  });
+}): Promise<boolean> => {
+  try {
+    await AuditEvent.create({
+      eventType,
+      integrationId,
+      actorId,
+      metadata,
+    });
+    return true;
+  } catch (error) {
+    // The business mutation has already succeeded. Surface the audit failure
+    // without returning a misleading mutation failure or logging sensitive data.
+    console.error("Audit event recording failed:", {
+      eventType,
+      integrationId,
+      actorId,
+      message: error instanceof Error ? error.message : "Unknown audit error",
+    });
+    return false;
+  }
 };
+
+const auditWarning = (recorded: boolean): Record<string, string> => recorded
+  ? {}
+  : { auditWarning: "Operation completed, but its audit event could not be recorded" };
 
 export const listIntegrations = asyncHandler(async (req: Request, res: Response) => {
   const query = ListIntegrationsQuerySchema.parse(req.query);
@@ -148,9 +165,10 @@ export const createIntegration = asyncHandler(async (req: Request, res: Response
     lastSyncStatus: undefined,
   });
 
-  await recordAudit({
+  const auditRecorded = await recordAudit({
     eventType: "integration.created",
     integrationId,
+    actorId: res.locals.authUser?.id,
     metadata: { name: input.name, leadSource: input.leadSource },
   });
 
@@ -163,6 +181,7 @@ export const createIntegration = asyncHandler(async (req: Request, res: Response
       tokenWarning:
         "Store this token securely. It is shown only once and cannot be retrieved again. " +
         "Only the token hash is stored server-side.",
+      ...auditWarning(auditRecorded),
     },
   });
 });
@@ -225,6 +244,9 @@ export const updateIntegration = asyncHandler(async (req: Request, res: Response
     "name",
     "description",
     "sheetName",
+  "spreadsheetId",
+  "dataRange",
+  "googleCredentialRef",
     "headerRow",
     "fieldMappings",
     "assignment",
@@ -240,16 +262,17 @@ export const updateIntegration = asyncHandler(async (req: Request, res: Response
 
   await integration.save();
 
-  await recordAudit({
+  const auditRecorded = await recordAudit({
     eventType: "integration.updated",
     integrationId: id as string,
+    actorId: res.locals.authUser?.id,
     metadata: { updatedFields: Object.keys(input) },
   });
 
   res.json({
     code: "OK",
     message: "Integration updated",
-    data: { integration: sanitizeIntegration(integration) },
+    data: { integration: sanitizeIntegration(integration), ...auditWarning(auditRecorded) },
   });
 });
 
@@ -279,15 +302,16 @@ export const pauseIntegration = asyncHandler(async (req: Request, res: Response)
   integration.status = "paused";
   await integration.save();
 
-  await recordAudit({
+  const auditRecorded = await recordAudit({
     eventType: "integration.paused",
     integrationId: id as string,
+    actorId: res.locals.authUser?.id,
   });
 
   res.json({
     code: "OK",
     message: "Integration paused",
-    data: { integration: sanitizeIntegration(integration) },
+    data: { integration: sanitizeIntegration(integration), ...auditWarning(auditRecorded) },
   });
 });
 
@@ -317,15 +341,16 @@ export const resumeIntegration = asyncHandler(async (req: Request, res: Response
   integration.status = "active";
   await integration.save();
 
-  await recordAudit({
+  const auditRecorded = await recordAudit({
     eventType: "integration.resumed",
     integrationId: id as string,
+    actorId: res.locals.authUser?.id,
   });
 
   res.json({
     code: "OK",
     message: "Integration resumed",
-    data: { integration: sanitizeIntegration(integration) },
+    data: { integration: sanitizeIntegration(integration), ...auditWarning(auditRecorded) },
   });
 });
 
@@ -357,16 +382,17 @@ export const archiveIntegration = asyncHandler(async (req: Request, res: Respons
   integration.tokenHash = undefined;
   await integration.save();
 
-  await recordAudit({
+  const auditRecorded = await recordAudit({
     eventType: "integration.archived",
     integrationId: id as string,
+    actorId: res.locals.authUser?.id,
     metadata: { reason: "Credential revoked; sync history retained" },
   });
 
   res.json({
     code: "OK",
     message: "Integration archived and credentials revoked",
-    data: { integration: sanitizeIntegration(integration) },
+    data: { integration: sanitizeIntegration(integration), ...auditWarning(auditRecorded) },
   });
 });
 
@@ -397,9 +423,10 @@ export const rotateToken = asyncHandler(async (req: Request, res: Response) => {
   integration.tokenHash = tokenHash;
   await integration.save();
 
-  await recordAudit({
+  const auditRecorded = await recordAudit({
     eventType: "integration.token_rotated",
     integrationId: id as string,
+    actorId: res.locals.authUser?.id,
   });
 
   res.json({
@@ -409,6 +436,7 @@ export const rotateToken = asyncHandler(async (req: Request, res: Response) => {
       token: plainToken,
       tokenWarning:
         "The previous token is now revoked. Store this token securely; it cannot be retrieved again.",
+      ...auditWarning(auditRecorded),
     },
   });
 });

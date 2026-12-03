@@ -17,7 +17,7 @@ import {
   ListIntegrationsQuerySchema,
   ListSyncRunsQuerySchema,
 } from "../../schemas/integration.schema";
-import { listSyncRunsForIntegration } from "../../controllers/sync-runs.controller";
+import { listSyncRunsForIntegration, triggerIntegrationSync, getIntegrationSyncStatus, testIntegrationConnection, getIntegrationSyncReadiness } from "../../controllers/sync-runs.controller";
 
 const router = Router();
 
@@ -48,5 +48,10 @@ router.get(
   validate(ListSyncRunsQuerySchema, "query"),
   listSyncRunsForIntegration
 );
+
+router.post("/:id/sync", triggerIntegrationSync);
+router.get("/:id/sync-status", getIntegrationSyncStatus);
+router.post("/:id/test-connection", testIntegrationConnection);
+router.get("/:id/sync-readiness", getIntegrationSyncReadiness);
 
 export default router;

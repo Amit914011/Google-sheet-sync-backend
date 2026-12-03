@@ -89,6 +89,26 @@ describe("integration validation", () => {
     assert.strictEqual(bad.success, false);
   });
 
+  it("rejects duplicate source columns and destination fields", () => {
+    const duplicateSource = CreateIntegrationSchema.safeParse({
+      ...validInput,
+      fieldMappings: [
+        { sheetColumn: "Name", leadField: "name" },
+        { sheetColumn: "name", leadField: "email" },
+      ],
+    });
+    const duplicateDestination = CreateIntegrationSchema.safeParse({
+      ...validInput,
+      fieldMappings: [
+        { sheetColumn: "Name", leadField: "name" },
+        { sheetColumn: "Email", leadField: "name" },
+      ],
+    });
+
+    assert.strictEqual(duplicateSource.success, false);
+    assert.strictEqual(duplicateDestination.success, false);
+  });
+
   it("validates assignment config", () => {
     const good = AssignmentConfigSchema.safeParse({
       type: "configured",
