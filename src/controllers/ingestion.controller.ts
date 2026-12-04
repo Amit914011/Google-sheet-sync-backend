@@ -4,6 +4,7 @@ import { IntegrationRow } from "../models/IntegrationRow";
 import { IngestRowSchema } from "../schemas/ingestion.schema";
 import { verifyToken } from "../services/token.service";
 import { asyncHandler } from "../utils/asyncHandler";
+import { readMappedRecordValue } from "../utils/record";
 
 const unauthorized = (res: Response) =>
   res.status(401).json({ code: "UNAUTHORIZED", message: "Valid integration Bearer token required", data: {} });
@@ -66,7 +67,7 @@ export const persistIngestedRow = async (
   if (externalMappings.length > 1) throw new Error("Integration has more than one external record ID mapping");
 
   const externalRecordId = externalMappings.length === 1
-    ? normalizeExternalRecordId(input.record[externalMappings[0].sheetColumn])
+    ? normalizeExternalRecordId(readMappedRecordValue(input.record, externalMappings[0].sheetColumn))
     : undefined;
   if (externalMappings.length === 1 && !externalRecordId) throw new Error("A valid external record ID is required for this integration");
 

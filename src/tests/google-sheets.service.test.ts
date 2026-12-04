@@ -7,6 +7,24 @@ describe("Google Sheets service boundary", () => {
     assert.deepEqual(valuesToRecords([["ID", "Name"], ["7", "Ada"], ["", ""]], 1), [{ rowNumber: 2, record: { ID: "7", Name: "Ada" } }]);
   });
 
+  it("parses the sample lead row while preserving source header spelling", () => {
+    const records = valuesToRecords(
+      [["Name", "Email", "Number", "Company", "Address", "Note"], ["", "", "", "", "", ""], ["amit", "amit@gmial.com", "9876543212", "tech", "Lucknow", "New Lead"]],
+      1,
+    );
+    assert.deepEqual(records, [{
+      rowNumber: 3,
+      record: {
+        Name: "amit",
+        Email: "amit@gmial.com",
+        Number: "9876543212",
+        Company: "tech",
+        Address: "Lucknow",
+        Note: "New Lead",
+      },
+    }]);
+  });
+
   it("rejects duplicate headers", () => {
     assert.throws(() => valuesToRecords([["ID", "id"]], 1), /duplicate columns/);
   });

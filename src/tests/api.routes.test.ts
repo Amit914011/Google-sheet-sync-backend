@@ -86,11 +86,12 @@ describe("GET /api/v1/integration-rows", () => {
       name: "Website Leads Sheet",
       spreadsheetId: "sheet-reference",
       fieldMappings: [
-        { sheetColumn: "Full Name", leadField: "name" },
-        { sheetColumn: "Email Address", leadField: "email" },
-        { sheetColumn: "Mobile", leadField: "phone" },
-        { sheetColumn: "Organization", leadField: "company" },
-        { sheetColumn: "Note", leadField: "message" },
+        { sheetColumn: "name", leadField: "name" },
+        { sheetColumn: "email", leadField: "email" },
+        { sheetColumn: "number", leadField: "phone" },
+        { sheetColumn: "company", leadField: "company" },
+        { sheetColumn: "address", leadField: "address" },
+        { sheetColumn: "note", leadField: "message" },
       ],
     };
     const timestamp = new Date("2026-12-04T10:00:00.000Z");
@@ -98,8 +99,8 @@ describe("GET /api/v1/integration-rows", () => {
       _id: "row-id",
       integrationId: "int_rows",
       sheetName: "Leads",
-      rowNumber: 8,
-      record: { "Full Name": "Ada Example", "Email Address": "ada@example.test", Mobile: "555-0100", Organization: "Example Co", Note: "Inquiry" },
+      rowNumber: 3,
+      record: { Name: "amit", Email: "amit@gmial.com", Number: "9876543212", Company: "tech", Address: "Lucknow", Note: "New Lead" },
       createdAt: timestamp,
       updatedAt: timestamp,
     };
@@ -111,7 +112,7 @@ describe("GET /api/v1/integration-rows", () => {
     });
     mock.method(IntegrationRow, "countDocuments", () => Promise.resolve(1));
 
-    const response = await fetch(`${baseUrl}/api/v1/integration-rows?page=1&limit=5&q=Ada`, { headers: withSession() });
+    const response = await fetch(`${baseUrl}/api/v1/integration-rows?page=1&limit=5&q=amit`, { headers: withSession() });
     const body = await response.json() as { code: string; data: { items: Array<Record<string, unknown>>; total: number; page: number; limit: number } };
     const item = body.data.items[0] as { fields: Record<string, unknown>; recordType: string; crmLeadStatus: string; integrationName: string; spreadsheetId: string; rowNumber: number };
 
@@ -124,15 +125,16 @@ describe("GET /api/v1/integration-rows", () => {
     assert.equal(item.crmLeadStatus, "not_verified");
     assert.equal(item.integrationName, "Website Leads Sheet");
     assert.equal(item.spreadsheetId, "sheet-reference");
-    assert.equal(item.rowNumber, 8);
-    assert.equal(item.fields.name, "Ada Example");
-    assert.equal(item.fields.email, "ada@example.test");
-    assert.equal(item.fields.phone, "555-0100");
-    assert.equal(item.fields.company, "Example Co");
-    assert.equal(item.fields.message, "Inquiry");
+    assert.equal(item.rowNumber, 3);
+    assert.equal(item.fields.name, "amit");
+    assert.equal(item.fields.email, "amit@gmial.com");
+    assert.equal(item.fields.phone, "9876543212");
+    assert.equal(item.fields.company, "tech");
+    assert.equal(item.fields.address, "Lucknow");
+    assert.equal(item.fields.message, "New Lead");
     const searchClauses = capturedFilter?.$or as Array<Record<string, unknown>>;
     assert.equal(searchClauses.length, 4);
-    assert.equal(String(searchClauses[0]["record.Full Name"]), "/Ada/i");
+    assert.equal(String(searchClauses[0]["record.name"]), "/amit/i");
   });
 
   it("rejects unauthorized access", async () => {
@@ -155,6 +157,34 @@ describe("GET /api/v1/integration-rows", () => {
     assert.equal(response.status, 200);
     assert.deepEqual(body.data.items, []);
     assert.equal(body.data.total, 0);
+  });
+
+  it("omits missing optional mapped values without failing the record response", async () => {
+    mock.method(Integration, "find", () => chain([{
+      integrationId: "int_rows",
+      name: "Website Leads Sheet",
+      fieldMappings: [
+        { sheetColumn: "name", leadField: "name" },
+        { sheetColumn: "email", leadField: "email" },
+        { sheetColumn: "number", leadField: "phone" },
+      ],
+    }]));
+    mock.method(IntegrationRow, "find", () => chain([{
+      _id: "row-with-missing-optional-fields",
+      integrationId: "int_rows",
+      sheetName: "Leads",
+      rowNumber: 3,
+      record: { Name: "Amit" },
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }]));
+    mock.method(IntegrationRow, "countDocuments", () => Promise.resolve(1));
+    const response = await fetch(`${baseUrl}/api/v1/integration-rows`, { headers: withSession() });
+    const body = await response.json() as { data: { items: Array<{ fields: Record<string, unknown> }> } };
+    assert.equal(response.status, 200);
+    assert.equal(body.data.items[0].fields.name, "Amit");
+    assert.equal(body.data.items[0].fields.email, undefined);
+    assert.equal(body.data.items[0].fields.phone, undefined);
   });
 
   it("keeps database failures structured and does not expose internals", async () => {

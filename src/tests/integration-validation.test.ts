@@ -85,6 +85,7 @@ describe("integration validation", () => {
   it("validates lead field enum", () => {
     const result = LeadFieldSchema.safeParse("email");
     assert.strictEqual(result.success, true);
+    assert.strictEqual(LeadFieldSchema.safeParse("address").success, true);
     const bad = LeadFieldSchema.safeParse("not_a_field");
     assert.strictEqual(bad.success, false);
   });

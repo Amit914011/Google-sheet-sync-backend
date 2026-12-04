@@ -3,9 +3,10 @@ import { Integration } from "../models/Integration";
 import { IntegrationRow } from "../models/IntegrationRow";
 import { ListIntegrationRowsQuerySchema } from "../schemas/integration.schema";
 import { asyncHandler } from "../utils/asyncHandler";
+import { readMappedRecordValue } from "../utils/record";
 
 const SEARCH_FIELDS = new Set(["name", "email", "phone", "company"]);
-const DISPLAY_FIELDS = new Set(["name", "email", "phone", "company", "message"]);
+const DISPLAY_FIELDS = new Set(["name", "email", "phone", "company", "address", "message"]);
 
 const isSafeRecordKey = (key: string): boolean =>
   key.trim().length > 0
@@ -57,7 +58,7 @@ export const listIntegrationRows = asyncHandler(async (req: Request, res: Respon
     const fields: Record<string, unknown> = {};
     for (const mapping of integration?.fieldMappings ?? []) {
       if (DISPLAY_FIELDS.has(mapping.leadField) && isSafeRecordKey(mapping.sheetColumn)) {
-        fields[mapping.leadField] = row.record?.[mapping.sheetColumn];
+        fields[mapping.leadField] = readMappedRecordValue(row.record, mapping.sheetColumn);
       }
     }
     return {

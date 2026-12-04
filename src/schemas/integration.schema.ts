@@ -12,6 +12,7 @@ export const LeadFieldSchema = z.enum([
   "email",
   "phone",
   "company",
+  "address",
   "message",
   "source",
   "external_record_id",
