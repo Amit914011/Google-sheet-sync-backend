@@ -142,6 +142,15 @@ export const ListIntegrationsQuerySchema = z.object({
 
 export type ListIntegrationsQuery = z.infer<typeof ListIntegrationsQuerySchema>;
 
+export const ListIntegrationRowsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+  q: z.string().trim().min(1).max(100).optional(),
+  integrationId: z.string().trim().min(1).max(100).optional(),
+});
+
+export type ListIntegrationRowsQuery = z.infer<typeof ListIntegrationRowsQuerySchema>;
+
 // Query parameters for listing sync runs.
 export const ListSyncRunsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),

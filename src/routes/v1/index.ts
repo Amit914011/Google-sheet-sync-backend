@@ -4,6 +4,7 @@ import syncRunsRouter from "./sync-runs";
 import auditEventsRouter from "./audit-events";
 import dashboardRouter from "./dashboard";
 import ingestionRouter from "./ingestion";
+import integrationRowsRouter from "./integration-rows";
 import { createAuthRouter } from "./auth";
 import { requireCsrf, createRequireAdmin } from "../../middleware/auth.middleware";
 import { createJwtService, type JwtConfig, type JwtService } from "../../services/jwt.service";
@@ -24,6 +25,7 @@ export const createV1Router = (frontendUrl: string, options: AuthRouterOptions =
   protectedRoutes.use(admin);
   protectedRoutes.use((req, res, next) => ["GET", "HEAD", "OPTIONS"].includes(req.method) ? next() : csrf(req, res, next));
   protectedRoutes.use("/integrations", integrationsRouter);
+  protectedRoutes.use("/integration-rows", integrationRowsRouter);
   protectedRoutes.use("/sync-runs", syncRunsRouter);
   protectedRoutes.use("/audit-events", auditEventsRouter);
   protectedRoutes.use("/dashboard", dashboardRouter);

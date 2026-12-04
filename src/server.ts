@@ -6,7 +6,7 @@ import { loadTestDatabaseConfig } from "./config/test-db";
 dotenv.config();
 
 import { createApp } from "./app";
-import { SyncScheduler } from "./services/sync.scheduler";
+import { startConfiguredSyncScheduler, SyncScheduler } from "./services/sync.scheduler";
 
 let server: ReturnType<ReturnType<typeof createApp>["listen"]> | null = null;
 let scheduler: SyncScheduler | null = null;
@@ -42,10 +42,7 @@ async function startServer() {
   if (testConfig) await connectTestDB();
   else await connectDB(env);
 
-  if (env.ENABLE_SYNC_SCHEDULER) {
-    scheduler = new SyncScheduler();
-    scheduler.start();
-  }
+  scheduler = startConfiguredSyncScheduler(env.ENABLE_SYNC_SCHEDULER);
 
   server = app.listen(env.PORT, () => {
     console.log(`Backend listening on port ${env.PORT}`);

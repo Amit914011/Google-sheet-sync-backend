@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { createApp } from "../app";
 import { Integration } from "../models/Integration";
+import { IntegrationRow } from "../models/IntegrationRow";
 import { SyncRun } from "../models/SyncRun";
 import { AuditEvent } from "../models/AuditEvent";
 import { AuthSession } from "../models/AuthSession";
@@ -77,6 +78,94 @@ const leanIntegration = {
   syncPolicy: { policy: "newrows", pollingIntervalMinutes: 5 },
   tokenHash: "should-never-be-returned",
 };
+
+describe("GET /api/v1/integration-rows", () => {
+  it("returns authenticated, paginated rows with mapped fields and honest CRM status", async () => {
+    const sourceIntegration = {
+      integrationId: "int_rows",
+      name: "Website Leads Sheet",
+      spreadsheetId: "sheet-reference",
+      fieldMappings: [
+        { sheetColumn: "Full Name", leadField: "name" },
+        { sheetColumn: "Email Address", leadField: "email" },
+        { sheetColumn: "Mobile", leadField: "phone" },
+        { sheetColumn: "Organization", leadField: "company" },
+        { sheetColumn: "Note", leadField: "message" },
+      ],
+    };
+    const timestamp = new Date("2026-12-04T10:00:00.000Z");
+    const sourceRow = {
+      _id: "row-id",
+      integrationId: "int_rows",
+      sheetName: "Leads",
+      rowNumber: 8,
+      record: { "Full Name": "Ada Example", "Email Address": "ada@example.test", Mobile: "555-0100", Organization: "Example Co", Note: "Inquiry" },
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+    let capturedFilter: Record<string, unknown> | undefined;
+    mock.method(Integration, "find", () => chain([sourceIntegration]));
+    mock.method(IntegrationRow, "find", (filter: Record<string, unknown>) => {
+      capturedFilter = filter;
+      return chain([sourceRow]);
+    });
+    mock.method(IntegrationRow, "countDocuments", () => Promise.resolve(1));
+
+    const response = await fetch(`${baseUrl}/api/v1/integration-rows?page=1&limit=5&q=Ada`, { headers: withSession() });
+    const body = await response.json() as { code: string; data: { items: Array<Record<string, unknown>>; total: number; page: number; limit: number } };
+    const item = body.data.items[0] as { fields: Record<string, unknown>; recordType: string; crmLeadStatus: string; integrationName: string; spreadsheetId: string; rowNumber: number };
+
+    assert.equal(response.status, 200);
+    assert.equal(body.code, "OK");
+    assert.equal(body.data.total, 1);
+    assert.equal(body.data.page, 1);
+    assert.equal(body.data.limit, 5);
+    assert.equal(item.recordType, "integration_record");
+    assert.equal(item.crmLeadStatus, "not_verified");
+    assert.equal(item.integrationName, "Website Leads Sheet");
+    assert.equal(item.spreadsheetId, "sheet-reference");
+    assert.equal(item.rowNumber, 8);
+    assert.equal(item.fields.name, "Ada Example");
+    assert.equal(item.fields.email, "ada@example.test");
+    assert.equal(item.fields.phone, "555-0100");
+    assert.equal(item.fields.company, "Example Co");
+    assert.equal(item.fields.message, "Inquiry");
+    const searchClauses = capturedFilter?.$or as Array<Record<string, unknown>>;
+    assert.equal(searchClauses.length, 4);
+    assert.equal(String(searchClauses[0]["record.Full Name"]), "/Ada/i");
+  });
+
+  it("rejects unauthorized access", async () => {
+    const response = await fetch(`${baseUrl}/api/v1/integration-rows`);
+    assert.equal(response.status, 401);
+  });
+
+  it("enforces bounded pagination query parameters", async () => {
+    const response = await fetch(`${baseUrl}/api/v1/integration-rows?limit=101`, { headers: withSession() });
+    assert.equal(response.status, 400);
+    assert.equal((await response.json() as { code: string }).code, "VALIDATION_ERROR");
+  });
+
+  it("returns an empty page when there are no persisted records", async () => {
+    mock.method(Integration, "find", () => chain([]));
+    mock.method(IntegrationRow, "find", () => chain([]));
+    mock.method(IntegrationRow, "countDocuments", () => Promise.resolve(0));
+    const response = await fetch(`${baseUrl}/api/v1/integration-rows`, { headers: withSession() });
+    const body = await response.json() as { data: { items: unknown[]; total: number } };
+    assert.equal(response.status, 200);
+    assert.deepEqual(body.data.items, []);
+    assert.equal(body.data.total, 0);
+  });
+
+  it("keeps database failures structured and does not expose internals", async () => {
+    mock.method(Integration, "find", () => { throw new Error("database detail must stay private"); });
+    const response = await fetch(`${baseUrl}/api/v1/integration-rows`, { headers: withSession() });
+    const body = await response.json() as { code: string; message: string };
+    assert.equal(response.status, 500);
+    assert.equal(body.code, "INTERNAL_SERVER_ERROR");
+    assert.equal(body.message.includes("database detail"), false);
+  });
+});
 
 describe("GET /api/v1/integrations (regression: HTTP 500)", () => {
   it("returns 200 and strips tokenHash from lean results", async () => {
