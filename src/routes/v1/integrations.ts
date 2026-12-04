@@ -7,6 +7,7 @@ import {
   pauseIntegration,
   resumeIntegration,
   archiveIntegration,
+  deleteIntegration,
   rotateToken,
   verifyIntegrationToken,
 } from "../../controllers/integrations.controller";
@@ -37,6 +38,7 @@ router.patch("/:id", validate(UpdateIntegrationSchema), updateIntegration);
 router.post("/:id/pause", pauseIntegration);
 router.post("/:id/resume", resumeIntegration);
 router.post("/:id/archive", archiveIntegration);
+router.delete("/:id", deleteIntegration);
 
 // Token rotation and verification
 router.post("/:id/rotate-token", rotateToken);

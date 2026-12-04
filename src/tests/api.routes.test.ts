@@ -286,6 +286,47 @@ describe("integration sync endpoints", () => {
   });
 });
 
+describe("DELETE /api/v1/integrations/:id", () => {
+  it("blocks deletion of an active integration", async () => {
+    mock.method(Integration, "findOne", () => Promise.resolve({ _id: "mongo-id", status: "active" }));
+    let deleteCalls = 0;
+    mock.method(Integration, "deleteOne", () => { deleteCalls += 1; return Promise.resolve({ deletedCount: 1 }); });
+
+    const res = await fetch(`${baseUrl}/api/v1/integrations/int_abc`, {
+      method: "DELETE",
+      headers: withStateChange({ "Content-Type": "application/json" }),
+    });
+
+    assert.strictEqual(res.status, 409);
+    assert.strictEqual(deleteCalls, 0);
+  });
+
+  it("deletes only the integration document and retains dependent records", async () => {
+    mock.method(Integration, "findOne", () => Promise.resolve({ _id: "mongo-id", status: "draft" }));
+    let deleteCalls = 0;
+    mock.method(Integration, "deleteOne", () => { deleteCalls += 1; return Promise.resolve({ deletedCount: 1 }); });
+    mock.method(AuditEvent, "create", () => Promise.resolve({}));
+
+    const res = await fetch(`${baseUrl}/api/v1/integrations/int_abc`, {
+      method: "DELETE",
+      headers: withStateChange({ "Content-Type": "application/json" }),
+    });
+
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(deleteCalls, 1);
+    const body = await res.json() as { data: { integrationId: string } };
+    assert.strictEqual(body.data.integrationId, "int_abc");
+  });
+
+  it("rejects unauthorized deletion", async () => {
+    const res = await fetch(`${baseUrl}/api/v1/integrations/int_abc`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+    });
+    assert.strictEqual(res.status, 401);
+  });
+});
+
 describe("PATCH /api/v1/integrations/:id", () => {
   it("refuses to update an archived integration", async () => {
     mock.method(Integration, "findOne", () => Promise.resolve({ status: "archived" }));

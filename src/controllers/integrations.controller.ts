@@ -396,6 +396,40 @@ export const archiveIntegration = asyncHandler(async (req: Request, res: Respons
   });
 });
 
+export const deleteIntegration = asyncHandler(async (req: Request, res: Response) => {
+  const { id } = req.params;
+  const integration = await Integration.findOne({ integrationId: id });
+
+  if (!integration) {
+    res.status(404).json({ code: "NOT_FOUND", message: "Integration not found", data: {} });
+    return;
+  }
+
+  if (integration.status === "active") {
+    res.status(409).json({
+      code: "INVALID_ACTION",
+      message: "Pause or archive the integration before deletion",
+      data: {},
+    });
+    return;
+  }
+
+  await Integration.deleteOne({ _id: integration._id });
+
+  const auditRecorded = await recordAudit({
+    eventType: "integration.deleted",
+    integrationId: id as string,
+    actorId: res.locals.authUser?.id,
+    metadata: { retained: ["integration_rows", "sync_runs", "audit_events"] },
+  });
+
+  res.json({
+    code: "OK",
+    message: "Integration deleted; retained records were preserved",
+    data: { integrationId: id as string, ...auditWarning(auditRecorded) },
+  });
+});
+
 export const rotateToken = asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params;
 
