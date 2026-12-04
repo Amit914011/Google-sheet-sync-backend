@@ -75,15 +75,17 @@ export class ServiceAccountCredentialProvider implements GoogleCredentialProvide
     credentialFile: string | undefined,
     private readonly authFactory: GoogleAuthClientFactory = defaultAuthClientFactory,
     private readonly readFile: CredentialFileReader = (path) => fs.readFileSync(path, "utf8"),
+    credentialJson?: string,
   ) {
-    if (!credentialFile) {
+    const jsonConfigured = typeof credentialJson === "string" && credentialJson.trim().length > 0;
+    if (!jsonConfigured && !credentialFile) {
       this.credentials = null;
       this.configurationError = new GoogleCredentialsNotConfiguredError();
       return;
     }
 
     try {
-      const parsed: unknown = JSON.parse(this.readFile(credentialFile));
+      const parsed: unknown = jsonConfigured ? JSON.parse(credentialJson) : JSON.parse(this.readFile(credentialFile as string));
       if (!isServiceAccountCredentials(parsed)) throw new GoogleCredentialsInvalidError();
       this.credentials = parsed;
       this.configurationError = null;
@@ -159,7 +161,12 @@ export class RetryingGoogleSheetsClient implements GoogleSheetsClient {
 }
 
 export const defaultGoogleSheetsClient: GoogleSheetsClient = new RetryingGoogleSheetsClient(
-  new ServiceAccountCredentialProvider(process.env.GOOGLE_SERVICE_ACCOUNT_CREDENTIAL_FILE),
+  new ServiceAccountCredentialProvider(
+    process.env.GOOGLE_SERVICE_ACCOUNT_CREDENTIAL_FILE,
+    undefined,
+    undefined,
+    process.env.GOOGLE_SERVICE_ACCOUNT_CREDENTIALS_JSON,
+  ),
   new FetchGoogleSheetsTransport(),
 );
 

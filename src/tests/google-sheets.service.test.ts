@@ -52,6 +52,45 @@ describe("Google Sheets service boundary", () => {
     });
   });
 
+  it("uses configured JSON credentials and never reads the file fallback", async () => {
+    let fileRead = false;
+    let receivedEmail = "";
+    const provider = new ServiceAccountCredentialProvider(
+      "/secrets/google.json",
+      (credentials) => {
+        receivedEmail = credentials.client_email;
+        return { getAccessToken: async () => "json-access-token" };
+      },
+      () => { fileRead = true; return "{}"; },
+      JSON.stringify({ client_email: "json-sheets@example.invalid", private_key: "-----BEGIN PRIVATE KEY-----\njson\n-----END PRIVATE KEY-----" }),
+    );
+    assert.equal(provider.isConfigured(), true);
+    assert.equal(await provider.getAccessToken(), "json-access-token");
+    assert.equal(receivedEmail, "json-sheets@example.invalid");
+    assert.equal(fileRead, false);
+  });
+
+  it("falls back to the credential file when JSON is not configured", async () => {
+    const provider = new ServiceAccountCredentialProvider(
+      "/secrets/google.json",
+      () => ({ getAccessToken: async () => "file-access-token" }),
+      () => JSON.stringify({ client_email: "file-sheets@example.invalid", private_key: "-----BEGIN PRIVATE KEY-----\nfile\n-----END PRIVATE KEY-----" }),
+      "",
+    );
+    assert.equal(provider.isConfigured(), true);
+    assert.equal(await provider.getAccessToken(), "file-access-token");
+  });
+
+  it("fails closed for invalid JSON credentials without exposing contents", async () => {
+    const provider = new ServiceAccountCredentialProvider("/secrets/google.json", undefined, () => "{}", "{private-key-do-not-expose");
+    assert.equal(provider.isConfigured(), false);
+    await assert.rejects(() => provider.getAccessToken(), (error: unknown) => {
+      assert.ok(error instanceof GoogleCredentialsInvalidError);
+      assert.equal((error as Error).message.includes("private-key-do-not-expose"), false);
+      return true;
+    });
+  });
+
   it("fails closed for missing required service-account fields", () => {
     for (const contents of [
       JSON.stringify({ private_key: "-----BEGIN PRIVATE KEY-----\nmock\n-----END PRIVATE KEY-----" }),

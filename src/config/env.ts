@@ -24,6 +24,7 @@ const EnvSchema = z.object({
   RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(100),
   ENABLE_SYNC_SCHEDULER: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   GOOGLE_SERVICE_ACCOUNT_CREDENTIAL_FILE: optionalNonEmpty,
+  GOOGLE_SERVICE_ACCOUNT_CREDENTIALS_JSON: optionalNonEmpty,
   ADMIN_BOOTSTRAP_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   ADMIN_BOOTSTRAP_PASSWORD: optionalNonEmpty,
   JWT_SECRET: optionalNonEmpty,
