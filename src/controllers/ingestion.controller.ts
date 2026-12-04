@@ -51,9 +51,9 @@ const normalizeExternalRecordId = (value: unknown): string | undefined => {
   return undefined;
 };
 
-type StoredRow = { _id?: unknown; rowNumber?: number; externalRecordId?: string };
+type StoredRow = { _id?: unknown; rowNumber?: number; externalRecordId?: string; record?: Record<string, unknown> };
 
-export type IngestedRowOutcome = "created" | "updated";
+export type IngestedRowOutcome = "created" | "updated" | "duplicate";
 
 export const persistIngestedRow = async (
   integration: { integrationId: string; sheetName: string; headerRow: number; fieldMappings?: Array<{ leadField: string; sheetColumn: string }> },
@@ -95,8 +95,11 @@ export const persistIngestedRow = async (
   }
 
   const update = {
-    $set: { record: input.record, rowNumber: input.rowNumber, ...(externalRecordId ? { externalRecordId } : {}) },
-    $setOnInsert: { ...filter, ...(externalRecordId ? { externalRecordId } : {}) },
+    $set: {
+      record: input.record,
+      ...(externalRecordId ? { rowNumber: input.rowNumber, externalRecordId } : {}),
+    },
+    $setOnInsert: { ...filter, rowNumber: input.rowNumber, ...(externalRecordId ? { externalRecordId } : {}) },
   };
   try {
     await IntegrationRow.findOneAndUpdate(filter, update, { upsert: true, new: true, runValidators: true });
@@ -119,7 +122,11 @@ export const persistIngestedRow = async (
       });
     }
   }
-  return existing ? "updated" : "created";
+  if (!existing) return "created";
+  const unchanged = JSON.stringify(existing.record ?? {}) === JSON.stringify(input.record)
+    && existing.rowNumber === input.rowNumber
+    && existing.externalRecordId === externalRecordId;
+  return unchanged ? "duplicate" : "updated";
 };
 
 export const ingestRow = asyncHandler(async (req: Request, res: Response) => {

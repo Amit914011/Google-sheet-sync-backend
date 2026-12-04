@@ -280,6 +280,22 @@ describe("integration sync endpoints", () => {
     assert.equal((await response.json() as { data: { sync: { status: string } } }).data.sync.status, "success");
   });
 
+  it("returns baseline initialization as a successful non-importing operation", async () => {
+    mock.method(syncService, "syncIntegration", async () => ({
+      integrationId: "int_1", status: "skipped", baselineInitialized: true,
+      rowsRead: 0, rowsImported: 0, rowsCreated: 0, rowsUpdated: 0, rowsSkipped: 0,
+      duplicateCount: 0, errorCount: 0, errorSummary: "Initial baseline established; historical rows were skipped",
+      startedAt: new Date(), finishedAt: new Date(),
+    }) as never);
+    const response = await fetch(`${baseUrl}/api/v1/integrations/int_1/sync`, { method: "POST", headers: withStateChange({ "Content-Type": "application/json" }) });
+    const body = await response.json() as { code: string; message: string; data: { sync: { baselineInitialized: boolean; rowsImported: number } } };
+    assert.equal(response.status, 200);
+    assert.equal(body.code, "OK");
+    assert.match(body.message, /historical rows were skipped/i);
+    assert.equal(body.data.sync.baselineInitialized, true);
+    assert.equal(body.data.sync.rowsImported, 0);
+  });
+
   it("keeps manual sync protected by the dashboard session and CSRF middleware", async () => {
     const response = await fetch(`${baseUrl}/api/v1/integrations/int_1/sync`, { method: "POST", headers: { "Content-Type": "application/json" } });
     assert.equal(response.status, 401);

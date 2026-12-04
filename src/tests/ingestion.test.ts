@@ -74,6 +74,9 @@ describe("POST /api/v1/ingestion/rows", { concurrency: false }, () => {
     assert.equal(result.code, "OK");
     assert.equal(writes.length, 1);
     assert.deepEqual(writes[0][0], { integrationId: "int_test", sheetName: "Leads", rowNumber: 2 });
+    const update = writes[0][1] as { $set: Record<string, unknown>; $setOnInsert: Record<string, unknown> };
+    assert.equal(Object.hasOwn(update.$set, "rowNumber"), false);
+    assert.equal(update.$setOnInsert.rowNumber, 2);
     assert.equal(JSON.stringify(result).includes(pair.plainToken), false);
     assert.equal(JSON.stringify(result).includes(pair.tokenHash), false);
   });

@@ -1,10 +1,13 @@
 import mongoose, { Schema, Document, Model } from "mongoose";
+import crypto from "node:crypto";
 
-export type SyncRunStatus = "success" | "partial" | "failed" | "skipped";
+export type SyncRunStatus = "running" | "success" | "partial" | "failed" | "skipped";
 
 export interface SyncRunDocument extends Document {
+  runId: string;
   integrationId: string;
   status: SyncRunStatus;
+  baselineInitialized?: boolean;
   startedAt: Date;
   finishedAt?: Date;
   rowsRead: number;
@@ -22,12 +25,14 @@ export interface SyncRunDocument extends Document {
 
 const SyncRunSchema = new Schema<SyncRunDocument>(
   {
+    runId: { type: String, required: true, unique: true, index: true, default: () => crypto.randomUUID() },
     integrationId: { type: String, required: true, index: true },
     status: {
       type: String,
-      enum: ["success", "partial", "failed", "skipped"],
+      enum: ["running", "success", "partial", "failed", "skipped"],
       required: true,
     },
+    baselineInitialized: { type: Boolean, default: false },
     startedAt: { type: Date, required: true },
     finishedAt: { type: Date },
     rowsRead: { type: Number, required: true, default: 0, min: 0 },

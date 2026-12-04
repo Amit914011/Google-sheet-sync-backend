@@ -41,12 +41,13 @@ export const triggerIntegrationSync = asyncHandler(async (req: Request, res: Res
   try {
     const integrationId = String(req.params.id);
     const result = await syncService.syncIntegration(integrationId, res.locals.authUser?.id);
-    if (result.status === "skipped") {
+    if (result.status === "skipped" && !result.baselineInitialized) {
       res.status(409).json({ code: "SYNC_NOT_READY", message: "Integration is not ready for synchronization", data: { sync: result } });
       return;
     }
     const status = result.status === "failed" ? 502 : 200;
-    res.status(status).json({ code: status === 200 ? "OK" : "SYNC_FAILED", message: status === 200 ? "Integration sync completed" : "Integration sync failed", data: { sync: result } });
+    const message = result.baselineInitialized ? "Initial baseline established; historical rows were skipped" : status === 200 ? "Integration sync completed" : "Integration sync failed";
+    res.status(status).json({ code: status === 200 ? "OK" : "SYNC_FAILED", message, data: { sync: result } });
   } catch (error) {
     if (error instanceof Error && error.message === "A sync is already running for this integration") { res.status(409).json({ code: "SYNC_IN_PROGRESS", message: error.message, data: {} }); return; }
     if (error instanceof Error && error.message === "Integration not found") { res.status(404).json({ code: "NOT_FOUND", message: error.message, data: {} }); return; }
