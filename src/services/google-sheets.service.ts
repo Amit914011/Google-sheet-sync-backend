@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { JWT } from "google-auth-library";
 
-export type GoogleSheetsValues = { values: string[][] };
+export type GoogleSheetsValues = { values: string[][]; range?: string };
 
 export const GOOGLE_SHEETS_READONLY_SCOPE = "https://www.googleapis.com/auth/spreadsheets.readonly";
 
@@ -128,9 +128,9 @@ export class FetchGoogleSheetsTransport implements GoogleSheetsTransport {
               : response.status >= 500 ? "transient" : "invalid_response";
       throw new GoogleSheetsRequestError(kind, `Google Sheets request failed with status ${response.status}`);
     }
-    const body = await response.json() as { values?: unknown };
+    const body = await response.json() as { range?: unknown; values?: unknown };
     if (!Array.isArray(body.values) || !body.values.every((row) => Array.isArray(row))) throw new GoogleSheetsRequestError("invalid_response", "Google Sheets returned an invalid values payload");
-    return { values: body.values as string[][] };
+    return { values: body.values as string[][], ...(typeof body.range === "string" ? { range: body.range } : {}) };
   }
 }
 
@@ -172,17 +172,28 @@ export const defaultGoogleSheetsClient: GoogleSheetsClient = new RetryingGoogleS
 
 export type SheetRecord = { rowNumber: number; record: Record<string, unknown> };
 
-export const validateMappedColumns = (values: string[][], headerRow: number, mappings: Array<{ sheetColumn: string }>): void => {
-  const headers = new Set((values[headerRow - 1] ?? []).map((header) => String(header ?? "").trim().toLowerCase()));
+export const getRangeStartRow = (range: string | undefined): number => {
+  if (!range) return 1;
+  const a1Range = range.slice(range.lastIndexOf("!") + 1).trim();
+  const match = /^\$?[A-Z]+\$?(\d+)/i.exec(a1Range);
+  return match ? Number(match[1]) : 1;
+};
+
+export const validateMappedColumns = (values: string[][], headerRow: number, mappings: Array<{ sheetColumn: string }>, rangeStartRow = 1): void => {
+  const headerIndex = headerRow - rangeStartRow + 1;
+  if (headerIndex < 1) throw new Error("Configured header row is outside the returned Google Sheets range");
+  const headers = new Set((values[headerIndex - 1] ?? []).map((header) => String(header ?? "").trim().toLowerCase()));
   const missing = mappings.filter((mapping) => !headers.has(mapping.sheetColumn.trim().toLowerCase())).map((mapping) => mapping.sheetColumn);
   if (missing.length) throw new Error(`Configured sheet columns are missing: ${missing.join(", ")}`);
 };
 
-export const valuesToRecords = (values: string[][], headerRow: number): SheetRecord[] => {
-  const headers = values[headerRow - 1]?.map((header) => String(header ?? "").trim()) ?? [];
+export const valuesToRecords = (values: string[][], headerRow: number, rangeStartRow = 1): SheetRecord[] => {
+  const headerIndex = headerRow - rangeStartRow + 1;
+  if (headerIndex < 1) throw new Error("Configured header row is outside the returned Google Sheets range");
+  const headers = values[headerIndex - 1]?.map((header) => String(header ?? "").trim()) ?? [];
   if (!headers.length || headers.some((header) => !header)) throw new Error("Sheet header row is missing a column name");
   if (new Set(headers.map((header) => header.toLowerCase())).size !== headers.length) throw new Error("Sheet header row contains duplicate columns");
-  return values.slice(headerRow).flatMap((row, index) => {
+  return values.slice(headerIndex).flatMap((row, index) => {
     if (row.every((value) => String(value ?? "").trim() === "")) return [];
     const record: Record<string, unknown> = {};
     headers.forEach((header, columnIndex) => { record[header] = row[columnIndex] ?? null; });

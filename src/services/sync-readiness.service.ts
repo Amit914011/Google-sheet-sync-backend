@@ -1,5 +1,5 @@
 import { IntegrationDocument } from "../models/Integration";
-import { validateMappedColumns, valuesToRecords, GoogleFailureKind, GoogleSheetsClient, GoogleCredentialsNotConfiguredError } from "./google-sheets.service";
+import { validateMappedColumns, valuesToRecords, getRangeStartRow, GoogleFailureKind, GoogleSheetsClient, GoogleCredentialsNotConfiguredError } from "./google-sheets.service";
 
 export type ReadinessStatus = "ready" | "not_configured" | "blocked" | "permission_denied" | "not_found" | "rate_limited" | "transient_failure" | "invalid_configuration";
 
@@ -33,8 +33,9 @@ export const assessSyncReadiness = async (integration: IntegrationDocument, shee
   const range = `'${integration.sheetName.replace(/'/g, "''")}'!A${integration.headerRow}:ZZ${integration.headerRow}`;
   try {
     const response = await sheets.readValues({ spreadsheetId: integration.spreadsheetId!, range, credentialRef: integration.googleCredentialRef });
-    validateMappedColumns(response.values, integration.headerRow, integration.fieldMappings ?? []);
-    valuesToRecords(response.values, integration.headerRow);
+    const rangeStartRow = getRangeStartRow(response.range ?? range);
+    validateMappedColumns(response.values, integration.headerRow, integration.fieldMappings ?? [], rangeStartRow);
+    valuesToRecords(response.values, integration.headerRow, rangeStartRow);
     diagnostics.headerUsable = true;
     diagnostics.mappedColumnsUsable = true;
     return { status: "ready", canSync: true, blockers: [], diagnostics };

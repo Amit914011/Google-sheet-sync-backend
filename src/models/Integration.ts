@@ -23,6 +23,7 @@ export interface SyncPolicyConfig {
 export interface CursorMetadata {
   lastRowIndex?: number;
   lastRowFingerprint?: string;
+  checkpointFingerprint?: string;
   lastSyncedAt?: Date;
   externalRowIds?: string[];
 }
@@ -80,6 +81,7 @@ const CursorMetadataSchema = new Schema<CursorMetadata>(
   {
     lastRowIndex: { type: Number },
     lastRowFingerprint: { type: String },
+    checkpointFingerprint: { type: String },
     lastSyncedAt: { type: Date },
     externalRowIds: { type: [String], default: [] },
   },

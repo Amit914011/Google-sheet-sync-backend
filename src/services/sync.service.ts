@@ -3,7 +3,7 @@ import { SyncRun } from "../models/SyncRun";
 import { AuditEvent } from "../models/AuditEvent";
 import { IngestRowSchema } from "../schemas/ingestion.schema";
 import { persistIngestedRow } from "../controllers/ingestion.controller";
-import { defaultGoogleSheetsClient, GoogleSheetsClient, validateMappedColumns, valuesToRecords } from "./google-sheets.service";
+import { defaultGoogleSheetsClient, GoogleSheetsClient, getRangeStartRow, validateMappedColumns, valuesToRecords } from "./google-sheets.service";
 import { assessSyncReadiness } from "./sync-readiness.service";
 import crypto from "node:crypto";
 
@@ -15,8 +15,8 @@ export type SyncSummary = {
   rowsSkipped: number; duplicateCount: number; errorCount: number; errorSummary?: string;
   auditWarning?: string;
   startedAt: Date; finishedAt?: Date;
-  cursorBefore?: { lastRowIndex?: number; lastRowFingerprint?: string };
-  cursorAfter?: { lastRowIndex?: number; lastRowFingerprint?: string };
+  cursorBefore?: { lastRowIndex?: number; lastRowFingerprint?: string; checkpointFingerprint?: string };
+  cursorAfter?: { lastRowIndex?: number; lastRowFingerprint?: string; checkpointFingerprint?: string };
 };
 
 const isBlankRow = (row: string[]) => row.every((value) => String(value ?? "").trim() === "");
@@ -45,7 +45,11 @@ export class SyncService {
     const retryLegacyRows = integration.cursor?.lastRowIndex === undefined
       && (integration.lastSyncStatus === "failed" || integration.lastSyncStatus === "partial");
     const cursorIndex = integration.cursor?.lastRowIndex ?? (retryLegacyRows ? integration.headerRow : undefined);
-    const cursorBefore = { lastRowIndex: cursorIndex, lastRowFingerprint: integration.cursor?.lastRowFingerprint };
+    const cursorBefore = {
+      lastRowIndex: cursorIndex,
+      lastRowFingerprint: integration.cursor?.lastRowFingerprint,
+      checkpointFingerprint: integration.cursor?.checkpointFingerprint,
+    };
     await Integration.updateOne({ integrationId }, { $set: { lastSyncAttemptAt: startedAt, lastSyncStatus: "running" } });
 
     const readiness = await assessSyncReadiness(integration, this.sheets);
@@ -67,19 +71,64 @@ export class SyncService {
 
     try {
       if (!integration.spreadsheetId) throw Object.assign(new Error("Spreadsheet ID is not configured"), { code: "SYNC_CONFIGURATION_INVALID" });
-      const response = await this.sheets.readValues({ spreadsheetId: integration.spreadsheetId, range: integration.dataRange || integration.sheetName, credentialRef: integration.googleCredentialRef });
-      validateMappedColumns(response.values, integration.headerRow, integration.fieldMappings ?? []);
+      const requestedRange = integration.dataRange || integration.sheetName;
+      const response = await this.sheets.readValues({ spreadsheetId: integration.spreadsheetId, range: requestedRange, credentialRef: integration.googleCredentialRef });
+      const rangeStartRow = getRangeStartRow(response.range ?? requestedRange);
+      validateMappedColumns(response.values, integration.headerRow, integration.fieldMappings ?? [], rangeStartRow);
 
       const sheetFingerprint = fingerprint(response.values);
-      const lastNonEmptyIndex = response.values.reduce((last, row, index) => isBlankRow(row) ? last : Math.max(last, index + 1), integration.headerRow);
+      const lastNonEmptyIndex = response.values.reduce((last, row, index) => isBlankRow(row) ? last : Math.max(last, rangeStartRow + index), integration.headerRow);
       if (cursorIndex === undefined) {
-        const baselineCursor = { lastRowIndex: lastNonEmptyIndex, lastRowFingerprint: sheetFingerprint };
+        const baselineCursor = { lastRowIndex: lastNonEmptyIndex, lastRowFingerprint: sheetFingerprint, checkpointFingerprint: sheetFingerprint };
         await Integration.updateOne({ integrationId }, { $set: { cursor: { ...baselineCursor, lastSyncedAt: startedAt, externalRowIds: [] }, lastSyncStatus: "skipped" } });
         summary = { runId, integrationId, status: "skipped", baselineInitialized: true, rowsRead: 0, rowsImported: 0, rowsCreated: 0, rowsUpdated: 0, rowsSkipped: 0, duplicateCount: 0, errorCount: 0, errorSummary: "Initial baseline established; historical rows were skipped", startedAt, finishedAt: new Date(), cursorBefore, cursorAfter: baselineCursor };
       } else if (lastNonEmptyIndex < cursorIndex) {
-        summary = { runId, integrationId, status: "failed", rowsRead: 0, rowsImported: 0, rowsCreated: 0, rowsUpdated: 0, rowsSkipped: 0, duplicateCount: 0, errorCount: 1, errorSummary: "Sheet checkpoint is beyond the current last row; review inserted or deleted rows", startedAt, finishedAt: new Date(), cursorBefore, cursorAfter: cursorBefore };
+        summary = {
+          runId,
+          integrationId,
+          status: "failed",
+          rowsRead: 0,
+          rowsImported: 0,
+          rowsCreated: 0,
+          rowsUpdated: 0,
+          rowsSkipped: 0,
+          duplicateCount: 0,
+          errorCount: 1,
+          errorSummary: `Checkpoint row ${cursorIndex} exceeds observed last non-empty row ${lastNonEmptyIndex}; source may have shrunk or configured range may omit rows. Manual review is required.`,
+          startedAt,
+          finishedAt: new Date(),
+          cursorBefore,
+          cursorAfter: cursorBefore,
+        };
       } else {
-        const rows = valuesToRecords(response.values, integration.headerRow);
+        const checkpointOffset = cursorIndex - rangeStartRow + 1;
+        const currentCheckpointFingerprint = checkpointOffset > 0
+          ? fingerprint(response.values.slice(0, checkpointOffset))
+          : undefined;
+        const expectedCheckpointFingerprint = integration.cursor?.checkpointFingerprint ?? integration.cursor?.lastRowFingerprint;
+        const hasPersistedCursor = integration.cursor?.lastRowIndex !== undefined;
+        const checkpointMismatch = hasPersistedCursor
+          && (!currentCheckpointFingerprint || !expectedCheckpointFingerprint || currentCheckpointFingerprint !== expectedCheckpointFingerprint);
+        if (checkpointMismatch) {
+          summary = {
+            runId,
+            integrationId,
+            status: "failed",
+            rowsRead: 0,
+            rowsImported: 0,
+            rowsCreated: 0,
+            rowsUpdated: 0,
+            rowsSkipped: 0,
+            duplicateCount: 0,
+            errorCount: 1,
+            errorSummary: "Rows at or before the checkpoint changed or cannot be verified; review source edits or configured range before retrying",
+            startedAt,
+            finishedAt: new Date(),
+            cursorBefore,
+            cursorAfter: cursorBefore,
+          };
+        } else {
+        const rows = valuesToRecords(response.values, integration.headerRow, rangeStartRow);
         const rowsByIndex = new Map(rows.map((row) => [row.rowNumber, row]));
         let imported = 0, created = 0, updated = 0, skipped = 0, duplicates = 0, errors = 0;
         let safeRowIndex = cursorIndex;
@@ -87,7 +136,7 @@ export class SyncService {
         let rowsRead = 0;
 
         for (let sheetRowIndex = cursorIndex + 1; sheetRowIndex <= lastNonEmptyIndex; sheetRowIndex += 1) {
-          const sourceRow = response.values[sheetRowIndex - 1];
+          const sourceRow = response.values[sheetRowIndex - rangeStartRow];
           if (!sourceRow || isBlankRow(sourceRow)) {
             safeRowIndex = sheetRowIndex;
             continue;
@@ -118,10 +167,16 @@ export class SyncService {
           }
         }
 
-        const cursorAfter = { lastRowIndex: safeRowIndex, lastRowFingerprint: sheetFingerprint };
+        const safePrefixLength = safeRowIndex - rangeStartRow + 1;
+        const cursorAfter = {
+          lastRowIndex: safeRowIndex,
+          lastRowFingerprint: sheetFingerprint,
+          checkpointFingerprint: fingerprint(response.values.slice(0, safePrefixLength)),
+        };
         await Integration.updateOne({ integrationId }, { $set: { cursor: { ...cursorAfter, lastSyncedAt: new Date(), externalRowIds: integration.cursor?.externalRowIds ?? [] } } });
         const status = errors ? (imported ? "partial" : "failed") : "success";
         summary = { runId, integrationId, status, rowsRead, rowsImported: imported, rowsCreated: created, rowsUpdated: updated, rowsSkipped: skipped, duplicateCount: duplicates, errorCount: errors, errorSummary: messages.join("; ") || undefined, startedAt, finishedAt: new Date(), cursorBefore, cursorAfter };
+        }
       }
     } catch (error) {
       summary = { runId, integrationId, status: "failed", rowsRead: 0, rowsImported: 0, rowsCreated: 0, rowsUpdated: 0, rowsSkipped: 0, duplicateCount: 0, errorCount: 1, errorSummary: error instanceof Error ? error.message : "sync failed", startedAt, finishedAt: new Date(), cursorBefore, cursorAfter: cursorBefore };

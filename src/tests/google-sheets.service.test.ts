@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { GoogleCredentialsInvalidError, GoogleCredentialsNotConfiguredError, GOOGLE_SHEETS_READONLY_SCOPE, RetryingGoogleSheetsClient, ServiceAccountCredentialProvider, validateMappedColumns, valuesToRecords } from "../services/google-sheets.service";
+import { getRangeStartRow, GoogleCredentialsInvalidError, GoogleCredentialsNotConfiguredError, GOOGLE_SHEETS_READONLY_SCOPE, RetryingGoogleSheetsClient, ServiceAccountCredentialProvider, validateMappedColumns, valuesToRecords } from "../services/google-sheets.service";
 
 describe("Google Sheets service boundary", () => {
   it("converts a header row and skips blank rows", () => {
@@ -23,6 +23,22 @@ describe("Google Sheets service boundary", () => {
         Note: "New Lead",
       },
     }]);
+  });
+
+  it("keeps physical sheet row numbers when a configured A1 range starts below row one", () => {
+    const rangeStartRow = getRangeStartRow("'Leads'!$A$2:$F$4");
+    const values = [["", "", "", "", "", ""], ["Name", "Email", "Number", "Company", "Address", "Note"], ["amit", "amit@gmial.com", "9876543212", "tech", "Lucknow", "New Lead"]];
+
+    validateMappedColumns(values, 3, [{ sheetColumn: "name" }], rangeStartRow);
+    assert.deepEqual(valuesToRecords(values, 3, rangeStartRow), [{
+      rowNumber: 4,
+      record: { Name: "amit", Email: "amit@gmial.com", Number: "9876543212", Company: "tech", Address: "Lucknow", Note: "New Lead" },
+    }]);
+  });
+
+  it("defaults tab-only ranges to physical row one", () => {
+    assert.equal(getRangeStartRow("Leads"), 1);
+    assert.equal(getRangeStartRow(undefined), 1);
   });
 
   it("rejects duplicate headers", () => {

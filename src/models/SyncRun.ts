@@ -18,8 +18,8 @@ export interface SyncRunDocument extends Document {
   duplicateCount: number;
   errorCount: number;
   errorSummary?: string; // safe, non-sensitive summary only
-  cursorBefore?: { lastRowIndex?: number; lastRowFingerprint?: string };
-  cursorAfter?: { lastRowIndex?: number; lastRowFingerprint?: string };
+  cursorBefore?: { lastRowIndex?: number; lastRowFingerprint?: string; checkpointFingerprint?: string };
+  cursorAfter?: { lastRowIndex?: number; lastRowFingerprint?: string; checkpointFingerprint?: string };
   createdAt: Date;
 }
 
